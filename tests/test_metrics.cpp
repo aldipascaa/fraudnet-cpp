@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <limits>
+#include <stdexcept>
 #include "metrics.hpp"
 
 using namespace fraudnet;
@@ -84,4 +86,13 @@ TEST(Metrics, JsonRoundTrip) {
 
 TEST(Metrics, SizeMismatchThrows) {
   EXPECT_THROW(rocAuc({0.1}, {0, 1}), std::invalid_argument);
+}
+
+TEST(Metrics, AsymmetricErrorCosts) {
+  const Confusion cm{8, 3, 10, 2};
+  EXPECT_DOUBLE_EQ(errorCost(cm, 1.5, 100), 204.5);
+  EXPECT_DOUBLE_EQ(errorCost(cm, 0, 0), 0);
+  EXPECT_THROW(errorCost(cm, -1, 0), std::invalid_argument);
+  EXPECT_THROW(errorCost(cm, 1, std::numeric_limits<double>::infinity()), std::invalid_argument);
+  EXPECT_THROW(errorCost(cm, 1, std::numeric_limits<double>::max()), std::overflow_error);
 }

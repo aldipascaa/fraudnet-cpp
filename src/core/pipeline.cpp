@@ -8,9 +8,25 @@
 
 namespace fraudnet {
 
-DataSplit stratifiedSplit(const std::vector<Sample>& all, const SplitConfig& cfg) {
-  if (cfg.valFraction < 0 || cfg.testFraction < 0 || cfg.valFraction + cfg.testFraction >= 1.0)
+static void validateSplit(const SplitConfig& cfg) {
+  if (!std::isfinite(cfg.valFraction + cfg.testFraction) || cfg.valFraction < 0 || cfg.testFraction < 0 || cfg.valFraction + cfg.testFraction >= 1.0)
     throw std::invalid_argument("invalid split fractions");
+}
+
+DataSplit splitSamples(const std::vector<Sample>& all, const SplitConfig& cfg) {
+  if (!cfg.ordered) return stratifiedSplit(all, cfg);
+  validateSplit(cfg);
+  const auto n = static_cast<double>(all.size());
+  const auto test = static_cast<std::size_t>(std::llround(n * cfg.testFraction));
+  const auto val = static_cast<std::size_t>(std::llround(n * cfg.valFraction));
+  if (!test || !val || test + val >= all.size()) throw std::invalid_argument("empty ordered partition");
+  const auto firstTest = all.end() - static_cast<std::ptrdiff_t>(test);
+  const auto firstVal = firstTest - static_cast<std::ptrdiff_t>(val);
+  return {{all.begin(), firstVal}, {firstVal, firstTest}, {firstTest, all.end()}};
+}
+
+DataSplit stratifiedSplit(const std::vector<Sample>& all, const SplitConfig& cfg) {
+  validateSplit(cfg);
   std::vector<std::size_t> byClass[2];
   for (std::size_t i = 0; i < all.size(); ++i) byClass[all[i].label == 1 ? 1 : 0].push_back(i);
   Rng rng(cfg.seed);
@@ -43,7 +59,7 @@ std::vector<int> labelsOf(const std::vector<Sample>& samples) {
 PipelineResult trainPipeline(const std::vector<Sample>& data, const TrainConfig& cfg, const SplitConfig& splitCfg,
                              const std::function<void(const std::string&, const EpochLog&)>& onEpoch) {
   PipelineResult r;
-  r.split = stratifiedSplit(data, splitCfg);
+  r.split = splitSamples(data, splitCfg);
   const auto& sp = r.split;
   if (sp.train.empty() || sp.val.empty() || sp.test.empty()) throw std::runtime_error("dataset too small to split");
 
@@ -97,7 +113,7 @@ PipelineResult trainPipeline(const std::vector<Sample>& data, const TrainConfig&
       {"train_rows", sp.train.size()},
       {"val_rows", sp.val.size()},
       {"test_rows", sp.test.size()},
-      {"split", {{"val_fraction", splitCfg.valFraction}, {"test_fraction", splitCfg.testFraction}, {"seed", splitCfg.seed}}},
+      {"split", {{"val_fraction", splitCfg.valFraction}, {"test_fraction", splitCfg.testFraction}, {"seed", splitCfg.seed}, {"ordered", splitCfg.ordered}}},
       {"hidden_layers", cfg.hidden},
       {"learning_rate", cfg.learningRate},
       {"batch_size", cfg.batchSize},

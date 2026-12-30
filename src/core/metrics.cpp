@@ -1,10 +1,19 @@
 #include "metrics.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <stdexcept>
 
 namespace fraudnet {
+
+double errorCost(const Confusion& cm, double fp, double fn) {
+  if (!std::isfinite(fp) || !std::isfinite(fn) || fp < 0 || fn < 0)
+    throw std::invalid_argument("error costs must be finite and non-negative");
+  const double cost = static_cast<double>(cm.fp) * fp + static_cast<double>(cm.fn) * fn;
+  if (!std::isfinite(cost)) throw std::overflow_error("total error cost out of range");
+  return cost;
+}
 
 namespace {
 void check(const std::vector<double>& s, const std::vector<int>& y) {

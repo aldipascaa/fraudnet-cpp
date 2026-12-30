@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -85,8 +88,10 @@ void usage() {
       "               --data FILE (data/transactions.csv)  --out FILE (models/fraudnet.json)\n"
       "               --hidden 32,16  --lr 0.003  --batch 256  --epochs 60  --patience 8\n"
       "               --class-weight W (default: sqrt(neg/pos))  --l2 1e-5  --seed 42\n"
+      "               --ordered (CSV already sorted oldest first)\n"
       "  evaluate   Report metrics of a model on a labeled CSV\n"
       "               --model FILE  --data FILE  [--split test|all (all)]  [--threshold T]\n"
+      "               [--fp-cost N --fn-cost N] [--benchmark]\n"
       "  predict    Score transactions\n"
       "               --model FILE  (--json '{...}' | --input FILE.json | --csv FILE)\n"
       "  serve      Start REST API + web UI on 127.0.0.1\n"
@@ -167,6 +172,8 @@ int cmdTrain(const Args& a) {
   cfg.seed = static_cast<std::uint64_t>(a.num("seed", 42));
   SplitConfig split;
   split.seed = cfg.seed;
+  split.ordered = a.flags.count("ordered") != 0;
+  if (a.opts.count("ordered")) throw std::invalid_argument("--ordered takes no value");
 
   std::printf("Loaded %zu rows from %s\n", data.size(), dataPath.c_str());
   const bool quiet = a.flags.count("quiet") > 0;
@@ -199,14 +206,43 @@ int cmdEvaluate(const Args& a) {
     cfg.valFraction = sp.at("val_fraction");
     cfg.testFraction = sp.at("test_fraction");
     cfg.seed = sp.at("seed");
-    data = stratifiedSplit(data, cfg).test;
+    cfg.ordered = sp.value("ordered", false);
+    if (cfg.ordered && data.size() != model.model().meta().at("training").at("rows").get<std::size_t>())
+      throw std::invalid_argument("ordered test replay requires the original CSV; use --split all for fresh data");
+    data = splitSamples(data, cfg).test;
   } else if (which != "all") {
     throw std::runtime_error("--split must be 'test' or 'all'");
   }
   const double thr = a.num("threshold", model.threshold());
+  if (data.empty()) throw std::invalid_argument("evaluation requires samples");
+  if (!std::isfinite(thr) || thr < 0 || thr > 1) throw std::invalid_argument("threshold must be in [0,1]");
+  const bool costs = a.has("fp-cost") || a.has("fn-cost");
+  if (costs && (!a.opts.count("fp-cost") || !a.opts.count("fn-cost")))
+    throw std::invalid_argument("supply both --fp-cost and --fn-cost");
   const auto scores = scoreSamples(model, data);
   const auto m = evaluate(scores, labelsOf(data), thr);
+  const double fp = a.num("fp-cost", 0), fn = a.num("fn-cost", 0);
+  const double total = errorCost(m.cm, fp, fn);
   printMetrics(("Evaluation on " + which + " rows of " + dataPath).c_str(), m);
+  if (costs) {
+    std::printf("  error cost %.2f (FP %.2f, FN %.2f)\n", total, static_cast<double>(m.cm.fp) * fp,
+                static_cast<double>(m.cm.fn) * fn);
+  }
+  if (a.has("benchmark")) {
+    // The metrics pass above warms the model. Include score vector allocation.
+    using Clock = std::chrono::steady_clock;
+    std::vector<double> durations;
+    for (int i = 0; i < 30; ++i) {
+      const auto start = Clock::now();
+      const auto batch = scoreSamples(model, data);
+      durations.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+      if (batch != scores) throw std::runtime_error("inconsistent inference");
+    }
+    std::sort(durations.begin(), durations.end());
+    const double median = (durations[14] + durations[15]) / 2;
+    std::printf("  30 batches of %zu: p50 %.3f ms, p95 %.3f ms, %.0f rows/s at median\n",
+                data.size(), median, durations[28], 1000.0 * static_cast<double>(data.size()) / median);
+  }
   return 0;
 }
 

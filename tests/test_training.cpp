@@ -85,3 +85,18 @@ TEST(Training, DivergingRunFailsLoudlyInsteadOfProducingNaNModel) {
   cfg.maxEpochs = 5;
   EXPECT_THROW(trainPipeline(generateDataset(g), cfg, SplitConfig{}), std::runtime_error);
 }
+
+TEST(Training, OrderedHoldoutKeepsRowsInSequence) {
+  std::vector<Sample> rows(20);
+  for (std::size_t i = 0; i < rows.size(); ++i) rows[i].tx.amount = static_cast<double>(i);
+  SplitConfig cfg;
+  cfg.ordered = true;
+  const auto split = splitSamples(rows, cfg);
+  ASSERT_EQ(split.train.size(), 14u);
+  ASSERT_EQ(split.val.size(), 3u);
+  ASSERT_EQ(split.test.size(), 3u);
+  double expected = 0;
+  for (const auto* part : {&split.train, &split.val, &split.test})
+    for (const auto& row : *part) EXPECT_DOUBLE_EQ(row.tx.amount, expected++);
+  EXPECT_THROW(splitSamples({}, cfg), std::invalid_argument);
+}

@@ -201,3 +201,41 @@ ui/  models/fraudnet.json  data/sample_transactions.csv  ARCHITECTURE_REVIEW.md 
 
 `data/transactions.csv` is generated locally and git-ignored; `data/sample_transactions.csv` (150 rows) is
 a small file you can upload on the Batch page.
+
+## Error costs and inference timing
+
+After generating the 120,000-row seed-42 CSV described above, run the shipped
+model against its held-out partition.
+
+```powershell
+& $fn evaluate --split test --fp-cost 5 --fn-cost 100 --benchmark
+```
+
+In one Windows Release run, 32 false positives cost 160 units and 73 missed
+frauds cost 7,300 units. These illustrative weights give 7,460 units of
+error cost. The model still selects its threshold by validation F1. Set costs
+from your use case and make threshold decisions on validation data before
+checking test performance.
+
+The CLI warms up once and verifies identical scores on 30 timed batches.
+For 18,000 rows, median batch time was 35.824 ms and p95 was 37.928 ms
+(502,453 rows/s at the median). Timing includes feature processing and score
+allocation. CSV loading, explanations, HTTP and metrics are excluded.
+
+## Holding out later rows
+
+For an external labeled CSV in the documented schema, sort oldest first
+before exporting and compute each history feature using only earlier events.
+The hour field alone cannot establish chronology.
+
+```powershell
+& $fn train --ordered --data history.csv --out models/ordered.json
+& $fn evaluate --model models/ordered.json --data history.csv --split test
+```
+
+Ordered mode reserves the last 15% for test and the preceding 15% for
+validation, rounding each to whole rows. Check class counts in each period.
+Replay requires the identical CSV in the same order. The CLI checks row count
+but cannot verify order. For a separate future dataset use `--split all`.
+Older models retain stratified replay. The shipped synthetic generator does
+not provide a real timeline.

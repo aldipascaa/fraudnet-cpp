@@ -9,6 +9,8 @@ struct Confusion {
   std::size_t tp = 0, fp = 0, tn = 0, fn = 0;
 };
 
+double errorCost(const Confusion& cm, double falsePositiveCost, double falseNegativeCost);
+
 struct Metrics {
   double threshold = 0.5;
   double precision = 0, recall = 0, f1 = 0, accuracy = 0;

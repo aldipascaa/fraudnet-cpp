@@ -13,11 +13,15 @@ struct SplitConfig {
   double valFraction = 0.15;
   double testFraction = 0.15;
   std::uint64_t seed = 42;
+  bool ordered = false;
 };
 
 struct DataSplit {
   std::vector<Sample> train, val, test;
 };
+
+/// Ordered mode trusts the caller to provide rows from oldest to newest.
+DataSplit splitSamples(const std::vector<Sample>& all, const SplitConfig& cfg);
 
 /// Stratified shuffle split (keeps the fraud rate in every part).
 DataSplit stratifiedSplit(const std::vector<Sample>& all, const SplitConfig& cfg);
